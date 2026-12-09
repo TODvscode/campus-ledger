@@ -13,9 +13,22 @@ from pathlib import Path
 
 from .money import MoneyError, format_amount, parse_amount
 from .store import LedgerStore
+from .table import render_table
 
 DEFAULT_DB = "ledger.db"
 _DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("条数必须是正整数") from None
+    if value <= 0:
+        raise argparse.ArgumentTypeError("条数必须是正整数")
+    if value > 2**63 - 1:
+        raise argparse.ArgumentTypeError("条数过大")
+    return value
 
 
 class UsageError(Exception):
@@ -71,6 +84,18 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="日期",
         help="日期 YYYY-MM-DD（默认今天）",
     )
+
+    list_parser = subparsers.add_parser(
+        "list", help="列出最近的记录", description="列出最近的记录"
+    )
+    list_parser.add_argument(
+        "-n",
+        "--limit",
+        type=_positive_int,
+        default=10,
+        metavar="条数",
+        help="显示条数（默认 10）",
+    )
     return parser
 
 
@@ -110,6 +135,8 @@ def main(
     try:
         if args.command == "add":
             return _cmd_add(args, db_path, current_day)
+        if args.command == "list":
+            return _cmd_list(args, db_path)
         raise AssertionError(f"未知命令：{args.command}")
     except (MoneyError, LedgerError) as error:
         print(f"错误：{error}", file=sys.stderr)
@@ -143,5 +170,33 @@ def _cmd_add(args: argparse.Namespace, db_path: Path, today: date) -> int:
     print(
         f"已记录 #{expense.id}：{expense.date.isoformat()} "
         f"{expense.category} {format_amount(expense.amount_cents)} 元 {expense.note}"
+    )
+    return 0
+
+
+def _cmd_list(args: argparse.Namespace, db_path: Path) -> int:
+    with LedgerStore(db_path) as store:
+        expenses = store.list_recent(args.limit)
+
+    if not expenses:
+        print("还没有记录。")
+        return 0
+
+    rows = [
+        [
+            str(expense.id),
+            expense.date.isoformat(),
+            expense.category,
+            format_amount(expense.amount_cents),
+            expense.note,
+        ]
+        for expense in expenses
+    ]
+    print(
+        render_table(
+            ["编号", "日期", "分类", "金额(元)", "说明"],
+            rows,
+            aligns=["right", "left", "left", "right", "left"],
+        )
     )
     return 0

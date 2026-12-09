@@ -54,3 +54,30 @@ def test_ids_increment(tmp_path) -> None:
 def test_get_missing_expense_returns_none(tmp_path) -> None:
     with LedgerStore(tmp_path / "ledger.db") as store:
         assert store.get_expense(999) is None
+
+
+def test_list_recent_orders_by_date_and_id(tmp_path) -> None:
+    with LedgerStore(tmp_path / "ledger.db") as store:
+        first = store.add_expense(100, "一", "其他", date(2026, 12, 8))
+        second = store.add_expense(200, "二", "其他", date(2026, 12, 9))
+        third = store.add_expense(300, "三", "其他", date(2026, 12, 9))
+
+        expenses = store.list_recent(10)
+
+    assert [expense.id for expense in expenses] == [third.id, second.id, first.id]
+
+
+def test_list_recent_respects_limit(tmp_path) -> None:
+    with LedgerStore(tmp_path / "ledger.db") as store:
+        store.add_expense(100, "一", "其他", date(2026, 12, 8))
+        store.add_expense(200, "二", "其他", date(2026, 12, 9))
+
+        expenses = store.list_recent(1)
+
+    assert len(expenses) == 1
+    assert expenses[0].note == "二"
+
+
+def test_list_recent_empty(tmp_path) -> None:
+    with LedgerStore(tmp_path / "ledger.db") as store:
+        assert store.list_recent(10) == []

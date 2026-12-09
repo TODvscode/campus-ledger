@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS expenses (
     category     TEXT    NOT NULL CHECK (length(category) > 0),
     date         TEXT    NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_expenses_date_id
+    ON expenses (date DESC, id DESC);
 """
 
 
@@ -78,8 +80,19 @@ class LedgerStore:
             "FROM expenses WHERE id = ?",
             (expense_id,),
         ).fetchone()
-        if row is None:
-            return None
+        return self._row_to_expense(row) if row is not None else None
+
+    def list_recent(self, limit: int) -> list[Expense]:
+        """按日期和 ID 倒序返回最近的记录。"""
+        rows = self._connection.execute(
+            "SELECT id, amount_cents, note, category, date "
+            "FROM expenses ORDER BY date DESC, id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [self._row_to_expense(row) for row in rows]
+
+    @staticmethod
+    def _row_to_expense(row: sqlite3.Row) -> Expense:
         return Expense(
             id=int(row["id"]),
             amount_cents=int(row["amount_cents"]),

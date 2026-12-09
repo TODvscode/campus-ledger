@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -118,4 +118,89 @@ def test_errors_exit_two_with_error_prefix(
     assert code == 2
     assert out == ""
     assert err.startswith(error_prefix)
+    assert not (tmp_path / "ledger.db").exists()
+
+
+def test_list_empty(run_cli) -> None:
+    code, out, err = run_cli("list")
+
+    assert code == 0
+    assert err == ""
+    assert out == "还没有记录。\n"
+
+
+def test_list_shows_records_newest_first(run_cli) -> None:
+    run_cli("add", "3", "地铁", "-c", "交通", "-d", "2026-12-08")
+    run_cli("add", "12.5", "午饭", "-c", "餐饮", "-d", "2026-12-09")
+    run_cli("add", "5", "饮料", "-c", "其他", "-d", "2026-12-09")
+
+    code, out, err = run_cli("list")
+
+    assert code == 0
+    assert err == ""
+    lines = out.splitlines()
+    assert lines[0].split() == ["编号", "日期", "分类", "金额(元)", "说明"]
+    assert lines[1].split()[:4] == ["3", "2026-12-09", "其他", "5.00"]
+    assert lines[2].split()[:4] == ["2", "2026-12-09", "餐饮", "12.50"]
+    assert lines[3].split()[:4] == ["1", "2026-12-08", "交通", "3.00"]
+    assert lines[1].endswith("饮料")
+
+
+def test_list_defaults_to_ten_records(run_cli, tmp_path) -> None:
+    with LedgerStore(tmp_path / "ledger.db") as store:
+        for index in range(12):
+            store.add_expense(
+                amount_cents=100 + index,
+                note=f"账目{index + 1:02d}",
+                category="其他",
+                day=date(2026, 12, 1) + timedelta(days=index),
+            )
+
+    code, out, err = run_cli("list")
+
+    assert code == 0
+    assert err == ""
+    lines = out.splitlines()
+    assert len(lines) == 11
+    assert "账目12" in out
+    assert "账目03" in out
+    assert "账目02" not in out
+    assert "账目01" not in out
+
+
+def test_list_limit_option(run_cli) -> None:
+    run_cli("add", "1", "一", "-d", "2026-12-01")
+    run_cli("add", "2", "二", "-d", "2026-12-02")
+    run_cli("add", "3", "三", "-d", "2026-12-03")
+
+    code, out, err = run_cli("list", "-n", "2")
+
+    assert code == 0
+    assert err == ""
+    lines = out.splitlines()
+    assert len(lines) == 3
+    assert lines[1].split()[0] == "3"
+    assert lines[2].split()[0] == "2"
+
+
+def test_list_uses_custom_db(run_cli, tmp_path) -> None:
+    db_path = tmp_path / "custom.db"
+    run_cli("--db", str(db_path), "add", "6", "水")
+
+    code, out, err = run_cli("--db", str(db_path), "list")
+
+    assert code == 0
+    assert err == ""
+    assert "水" in out
+    assert "6.00" in out
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "1.5"])
+def test_list_rejects_invalid_limit(run_cli, tmp_path, value) -> None:
+    code, out, err = run_cli("list", "-n", value)
+
+    assert code == 2
+    assert out == ""
+    assert err.startswith("错误：")
+    assert "条数必须是正整数" in err
     assert not (tmp_path / "ledger.db").exists()
